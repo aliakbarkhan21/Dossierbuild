@@ -177,8 +177,8 @@ Node.
 
 On Windows, `scripts/launch.vbs` does all of that window-less and opens the
 browser once the port answers — it is what the desktop shortcut runs. There is
-no stop script: the page heartbeats while it is open, and the server exits a
-few seconds after the last tab closes.
+no stop script: every open tab holds a connection, and the server exits 10
+seconds after the last one closes, once nothing is still running.
 
 While working on the frontend, run Vite instead for hot reload:
 

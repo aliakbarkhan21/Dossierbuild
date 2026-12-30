@@ -5,9 +5,9 @@
 ' something else start it hidden. WScript.Shell's third Run argument is the
 ' window style -- 0 means "no window at all".
 '
-' There is nothing to close, and nothing that needs closing. The page
-' heartbeats while it is open and says so when it goes; the server exits a few
-' seconds later on its own (see dossier/api/lifetime.py). So the app leaves no
+' There is nothing to close, and nothing that needs closing. Every open tab
+' holds a connection, and the server exits on its own 10 seconds after the last
+' one closes (see dossier/api/lifetime.py). So the app leaves no
 ' window in the taskbar while it runs and no process behind when it is done --
 ' which is the whole reason there is no stop icon.
 

@@ -13,7 +13,6 @@ import { Boundary } from "./components/Boundary";
 import { CommandPalette, useCommandPalette } from "./components/CommandPalette";
 import { Sidebar } from "./components/Sidebar";
 import { Toaster } from "./components/Toaster";
-import { startHeartbeat } from "./lib/heartbeat";
 import { useStore } from "./lib/store";
 import { ApplicationsScreen } from "./routes/Applications";
 import { FocusScreen } from "./routes/Focus";
@@ -117,9 +116,6 @@ export default function App() {
   useEffect(() => {
     void boot();
   }, [boot]);
-
-  // What lets closing the tab close the app. See lib/heartbeat.ts.
-  useEffect(() => startHeartbeat(), []);
 
   // Ctrl/Cmd+S saves from anywhere, including from inside a text field, which
   // is exactly where someone's hands are when they think to save.

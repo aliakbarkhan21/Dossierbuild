@@ -9,8 +9,8 @@ rem One process. uvicorn serves the API and the built React app from the same
 rem port, so there is no Node to start and nothing for the two halves to
 rem disagree about. See dossier/api/static.py.
 rem
-rem It also stops on its own. The page heartbeats while it is open and says so
-rem when it closes; the server exits a few seconds later. That is what a
+rem It also stops on its own. Every open tab holds a connection, and the server
+rem exits 10 seconds after the last one closes. That is what a
 rem desktop app does, and it is why there is no "stop" icon any more.
 rem See dossier/api/lifetime.py.
 rem

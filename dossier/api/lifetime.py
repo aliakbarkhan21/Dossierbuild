@@ -1,27 +1,21 @@
-"""Stop the server when the last tab closes.
+"""Stop the server once its last browser tab has gone.
 
-Dossierbuild is a desktop app that happens to be built out of a web server. A
-desktop app quits when you close its window; leaving a Python process holding
-port 8000 until the next reboot is server behaviour, and the price of it was a
-second desktop icon whose entire job was to undo the first.
+Every open page holds one WebSocket to /api/tab, and closes it with GOODBYE as the tab
+closes. A tab left in the background sends nothing and needs to send nothing, so the
+timers browsers slow down in hidden tabs cannot make it look closed. It is a WebSocket
+rather than an SSE stream because a browser allows about six ordinary connections per
+host, and a stream per tab would use them up.
 
-Two signals from the page, because neither is sufficient alone:
+A connection that ends without GOODBYE belongs to a tab the browser unloaded to save
+memory, which is still on screen, or to a browser that crashed. Nothing tells the two
+apart, so the server waits much longer before it stops.
 
-* ``/api/leaving`` is sent by ``pagehide`` the instant a tab goes away, which
-  is what makes closing the window feel immediate. It cannot be trusted on its
-  own, because it fires on a refresh and on a navigation too -- so it only
-  starts a short countdown, and any heartbeat arriving during that countdown
-  cancels it. A reload comes back well inside the window.
-* ``/api/alive`` every few seconds is the backstop, for the endings that send
-  no event at all: a crashed tab, a killed browser, a lost battery. Its
-  timeout is deliberately long, because browsers throttle timers in hidden
-  tabs to roughly once a minute and a short one would kill the app while
-  someone was reading a job description in another tab.
+The server stops when no tab is open, no request is running, nothing is `busy`, and none
+of that has changed for the grace period. A first tab gets three minutes to
+arrive.
 
-Before the browser has ever connected, silence is normal -- uvicorn binds the
-port a second or two before Chrome renders anything -- so the clock does not
-start until the first heartbeat, with an outer limit in case no browser ever
-arrives.
+Off unless DOSSIER_EXIT_WHEN_IDLE=1, which the launcher sets. A server started by hand
+stays up.
 """
 
 from __future__ import annotations
@@ -30,107 +24,116 @@ import asyncio
 import os
 import signal
 import time
+from collections.abc import Callable
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
-# How long to wait after a tab says it is going, in case it was a refresh.
-LEAVING_GRACE = 6.0
-
-# The no-events-at-all backstop. Must comfortably exceed the once-a-minute
-# floor that browsers throttle hidden tabs to.
-IDLE_TIMEOUT = 150.0
-
-# If the browser never arrives -- someone ran uvicorn by hand, or the launcher
-# failed to open a window -- do not sit forever, but do not lose the race on a
-# slow machine either.
-STARTUP_GRACE = 180.0
-
-CHECK_EVERY = 1.0
+GRACE = 10.0
+LOST_GRACE = 600.0
+ARRIVAL = 180.0  # the browser never came
+GOODBYE = 4001  # web/src/lib/tabLink.ts closes with this
 
 
-class Lifetime:
-    """Tracks whether anyone is still watching."""
+class TabWatch:
+    """Counts open tabs and running requests. Event-loop thread only."""
 
-    def __init__(self, enabled: bool = False) -> None:
-        self.enabled = enabled
-        self.started = time.monotonic()
-        self.last_seen: float | None = None
-        self.leaving_since: float | None = None
+    def __init__(self, grace: float = GRACE, lost_grace: float = LOST_GRACE,
+                 arrival: float = ARRIVAL) -> None:
+        self.grace = grace
+        self.lost_grace = lost_grace
+        self.arrival = arrival
+        self.tabs = 0
+        self.requests = 0
+        self.busy: Callable[[], bool] = lambda: False
+        self._hold_until = 0.0
+        self._stop: Callable[[], None] | None = None
+        self._timer: asyncio.TimerHandle | None = None
 
-    def beat(self, now: float | None = None) -> None:
-        # `now` is here for the same reason `should_stop` has it: these three
-        # are one clock, and a test that fabricates a time for one of them and
-        # lets the others read `time.monotonic()` is comparing a made-up
-        # instant against however long this machine has been switched on. That
-        # is exactly what the refresh test was doing -- it passed on a machine
-        # up for a quarter of an hour and failed on one just booted.
-        self.last_seen = time.monotonic() if now is None else now
-        # A heartbeat is proof the page is still there, so it withdraws a
-        # pagehide that turned out to be a refresh.
-        self.leaving_since = None
+    @property
+    def enabled(self) -> bool:
+        return self._stop is not None
 
-    def leaving(self, now: float | None = None) -> None:
-        self.leaving_since = time.monotonic() if now is None else now
+    def enable(self, stop: Callable[[], None]) -> None:
+        self._stop = stop
+        self._hold_until = time.monotonic() + self.arrival  # the event loop's own clock
 
-    def seconds_since_beat(self) -> float | None:
-        """For /api/health, so "why has it not exited" is answerable."""
-        return None if self.last_seen is None else round(time.monotonic() - self.last_seen, 1)
+    def tab_opened(self) -> None:
+        self.tabs += 1
+        self._hold_until = 0.0
+        self._reset()
 
-    def should_stop(self, now: float | None = None) -> bool:
-        if not self.enabled:
-            return False
-        now = time.monotonic() if now is None else now
+    def tab_closed(self, lost: bool = False) -> None:
+        self.tabs -= 1
+        if lost:
+            self._hold_until = asyncio.get_running_loop().time() + self.lost_grace
+        self._reset()
 
-        if self.last_seen is None:
-            # Nobody has ever connected.
-            return now - self.started > STARTUP_GRACE
+    def request_started(self) -> None:
+        self.requests += 1
+        self._reset()
 
-        if self.leaving_since is not None and now - self.leaving_since > LEAVING_GRACE:
-            return True
+    def request_finished(self) -> None:
+        self.requests -= 1
+        self._reset()
 
-        return now - self.last_seen > IDLE_TIMEOUT
+    def _reset(self) -> None:
+        if self._timer:
+            self._timer.cancel()
+            self._timer = None
+        if self._stop and not self.tabs and not self.requests:
+            loop = asyncio.get_running_loop()
+            self._timer = loop.call_at(max(loop.time() + self.grace, self._hold_until), self._quiet)
+
+    def _quiet(self) -> None:
+        if self.busy():
+            self._reset()
+        elif self._stop:
+            self._stop()
 
 
-def install(app: FastAPI) -> None:
-    """Add the heartbeat endpoints, and the watchdog behind them.
+class CountRequests:
+    """Plain ASGI, so a streamed reply counts until its last byte."""
 
-    Off unless ``DOSSIER_EXIT_WHEN_IDLE=1``. The launcher sets it; a developer
-    running ``uvicorn --reload`` does not, and their server stays up whether or
-    not a browser is pointed at it.
-    """
-    state = Lifetime(enabled=os.environ.get("DOSSIER_EXIT_WHEN_IDLE") == "1")
-    app.state.lifetime = state
+    def __init__(self, app, watch: TabWatch) -> None:
+        self.app = app
+        self.watch = watch
 
-    @app.post("/api/alive", include_in_schema=False)
-    async def alive() -> dict[str, bool]:
-        state.beat()
-        return {"ok": True}
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        self.watch.request_started()
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.watch.request_finished()
 
-    @app.post("/api/leaving", include_in_schema=False)
-    async def leaving() -> dict[str, bool]:
-        state.leaving()
-        return {"ok": True}
 
-    if not state.enabled:
-        return
+def install(app: FastAPI) -> TabWatch:
+    watch = TabWatch()
+    app.state.lifetime = watch
+    app.add_middleware(CountRequests, watch=watch)
 
-    async def watchdog() -> None:
-        while True:
-            await asyncio.sleep(CHECK_EVERY)
-            if state.should_stop():
-                # SIGINT rather than sys.exit: uvicorn owns the event loop and
-                # this coroutine runs inside it. Its own handler is what shuts
-                # down properly -- closing connections, firing lifespan events
-                # -- instead of tearing the loop down from within itself.
-                signal.raise_signal(signal.SIGINT)
-                return
+    @app.websocket("/api/tab")
+    async def tab(ws: WebSocket) -> None:
+        # Browsers let any site open a socket to this machine; only our own page may
+        # keep the server running.
+        if urlsplit(ws.headers.get("origin", "")).netloc != ws.headers.get("host"):
+            await ws.close()
+            return
+        await ws.accept()
+        watch.tab_opened()
+        lost = True
+        try:
+            while True:
+                await ws.receive_text()
+        except WebSocketDisconnect as gone:
+            lost = gone.code != GOODBYE
+        finally:
+            watch.tab_closed(lost)
 
-    @app.on_event("startup")
-    async def _start() -> None:
-        app.state.watchdog = asyncio.create_task(watchdog())
-
-    @app.on_event("shutdown")
-    async def _stop() -> None:
-        task = getattr(app.state, "watchdog", None)
-        if task:
-            task.cancel()
+    if os.environ.get("DOSSIER_EXIT_WHEN_IDLE") == "1":
+        # SIGINT lets uvicorn shut down properly instead of tearing its loop down from inside.
+        watch.enable(lambda: signal.raise_signal(signal.SIGINT))
+    return watch
