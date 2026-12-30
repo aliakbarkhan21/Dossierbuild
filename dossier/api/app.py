@@ -142,8 +142,7 @@ def health() -> dict[str, object]:
         "ai_available": api_key_present(),
         "web_build": static.build_present(),
         "exits_when_idle": app.state.lifetime.enabled,
-        "seconds_since_beat": app.state.lifetime.seconds_since_beat(),
-        "leaving": app.state.lifetime.leaving_since is not None,
+        "open_tabs": app.state.lifetime.tabs,
     }
 
 
