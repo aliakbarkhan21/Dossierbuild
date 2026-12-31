@@ -23,6 +23,8 @@ output/
 # Frontend build artefacts and dependencies
 web/node_modules/
 web/dist/
+web/dist-browser/
+web/dist-site/
 web/vite.log
 web/tsconfig.tsbuildinfo
 

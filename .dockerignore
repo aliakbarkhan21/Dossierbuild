@@ -8,6 +8,8 @@ data
 .env
 *.jsonl
 output
+web/dist-browser
+web/dist-site
 tests
 scripts/launch.cmd
 scripts/launch.vbs

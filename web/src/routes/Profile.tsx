@@ -10,21 +10,17 @@
  * the command palette all land where you were.
  */
 
-import { Download, GripVertical, PenLine, Plus, Sparkles, Trash2 } from "lucide-react";
+import { GripVertical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
-import { AiSuggest } from "../components/AiSuggest";
+import type { AiSuggest } from "../components/AiSuggest";
 import { RichText } from "../components/RichText";
-import { useShell } from "../App";
-import { TopBar } from "../components/TopBar";
-import { useShallow } from "zustand/react/shallow";
-
-import { MARKER_COLOUR_CLASS, markerStyle, useSlidingMarker } from "../lib/marker";
-import { isBlank, useStore } from "../lib/store";
-import { moveWithin, useReorder } from "../lib/reorder";
 import { Tags, tagsInUse } from "../components/Tags";
+import { MARKER_COLOUR_CLASS, markerStyle, useSlidingMarker } from "../lib/marker";
 import { plain } from "../lib/markup";
+import { browserMode } from "../lib/mode";
+import { moveWithin, useReorder } from "../lib/reorder";
 import { SKILL_LEVELS } from "../lib/types";
 import type { ListSection, Profile } from "../lib/types";
 
@@ -42,7 +38,7 @@ interface FieldSpec {
 interface SectionSpec {
   label: string;
   singular: string;
-  /** What an empty one looks like. Ids are minted by the server on save. */
+  /** Empty IDs are assigned by the editor’s storage layer. */
   blank: () => Record<string, unknown>;
   fields: FieldSpec[];
   bullets: boolean;
@@ -243,22 +239,34 @@ const TAB_LABELS: Record<Tab, string> = {
   sections: "Other",
 };
 
-export function ProfileScreen() {
-  const shell = useShell();
-  const [params, setParams] = useSearchParams();
-  const { profile, edit, save, dirty, saving, quality } = useStore(useShallow((s) => ({
-    profile: s.profile,
-    edit: s.edit,
-    save: s.save,
-    dirty: s.dirty,
-    saving: s.saving,
-    quality: s.quality,
-  })));
+type Edit = (mutate: (profile: Profile) => void, label?: string) => void;
 
+interface ProfileEditorProps {
+  profile: Profile;
+  edit: Edit;
+  /** Installed features are passed in so this module never imports the desktop app. */
+  Suggest?: typeof AiSuggest;
+  sampleChip?: React.ReactNode;
+  firstRun?: React.ReactNode;
+  renderHeader?: (tabs: React.ReactNode, done: number, total: number) => React.ReactNode;
+}
+
+export function ProfileEditor({
+  profile, edit, Suggest, sampleChip, firstRun, renderHeader,
+}: ProfileEditorProps) {
+  const [params, setParams] = useSearchParams();
   const requested = params.get("section") as Tab | null;
   const tab: Tab = requested && TABS.includes(requested) ? requested : "basics";
   const marker = useSlidingMarker<HTMLElement>(tab, '[data-tab-active="yes"]', "x");
-  const focus = params.get("focus");
+  const focus = browserMode ? null : params.get("focus");
+
+  // Restoring a draft or using Back may select a section beyond the visible strip.
+  useEffect(() => {
+    if (browserMode) {
+      marker.listRef.current?.querySelector('[data-tab-active="yes"]')
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [tab, marker.listRef]);
 
   /**
    * Land on the exact line the Health screen sent you to.
@@ -270,7 +278,7 @@ export function ProfileScreen() {
    */
   useEffect(() => {
     if (!focus) return;
-    const field = document.querySelector<HTMLTextAreaElement>(`[data-block-id="${focus}"]`);
+    const field = document.querySelector<HTMLTextAreaElement>(`[data-block-id="${CSS.escape(focus)}"]`);
     if (field) {
       field.scrollIntoView({ block: "center", behavior: "smooth" });
       field.focus({ preventScroll: true });
@@ -283,8 +291,6 @@ export function ProfileScreen() {
     setParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus]);
-
-  if (!profile) return null;
 
   const counts: Record<string, number> = Object.fromEntries(
     Object.keys(SECTIONS).map((key) => [
@@ -299,219 +305,70 @@ export function ProfileScreen() {
         ? Boolean(profile.summary.text.trim())
         : (counts[key] ?? 0) > 0;
 
-  const done = TABS.filter(filled).length;
+  const tabs = (
+    <nav
+      ref={marker.listRef}
+      aria-label="Profile sections"
+      className={[
+        "relative flex gap-1 overflow-x-auto border-t border-line px-4 py-2 sm:px-6",
+        browserMode ? "shrink-0 border-b bg-bg" : "",
+      ].join(" ")}
+    >
+      {/* One highlight for all tabs, sliding between them -- the same
+          handling as the sidebar, and the same reason: a background that
+          switches off there and on here is a cut, and the eye cannot follow
+          a cut. Absolutely positioned inside the scroller, so it scrolls
+          with the tabs rather than floating over them. */}
+      {marker.box && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute top-2 rounded-md bg-accent-soft"
+          style={{ ...markerStyle(marker.box, marker.animate, "x"), height: "calc(100% - 1rem)" }}
+        />
+      )}
+      {TABS.map((key) => {
+        const active = key === tab;
+        return (
+          <button
+            key={key}
+            type="button"
+            aria-current={active ? "step" : undefined}
+            data-tab-active={active ? "yes" : undefined}
+            onClick={() => setParams(key === "basics" ? {} : { section: key })}
+            className={[
+              "relative z-10 flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm",
+              MARKER_COLOUR_CLASS,
+              active ? "font-semibold text-accent" : "text-muted hover:bg-sunken hover:text-ink",
+            ].join(" ")}
+          >
+            {TAB_LABELS[key]}
+            {counts[key] ? (
+              <span className="text-2xs text-faint">{counts[key]}</span>
+            ) : filled(key) ? null : (
+              <span
+                aria-label="empty"
+                className="h-1.5 w-1.5 rounded-full border border-line-strong"
+              />
+            )}
+          </button>
+        );
+      })}
+    </nav>
+  );
 
   return (
     <>
-      <TopBar
-        title={plain(profile.basics.name) || "Your profile"}
-        subtitle={
-          <>
-            {plain(profile.basics.headline) || "Everything you have done, in one place"}
-            {quality ? ` · ${quality.bullets} bullets · ${done}/${TABS.length} sections` : ""}
-          </>
-        }
-        sidebarHidden={shell.sidebarHidden}
-        onShowSidebar={shell.showSidebar}
-        onOpenPalette={shell.openPalette}
-        action={
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => void save()}
-            disabled={!dirty || saving}
-          >
-            {saving ? "Saving" : dirty ? "Save changes" : "Saved"}
-          </button>
-        }
-        below={
-          <nav
-            ref={marker.listRef}
-            aria-label="Profile sections"
-            className="relative flex gap-1 overflow-x-auto border-t border-line px-4 py-2 sm:px-6"
-          >
-        {/* One highlight for nine tabs, sliding between them -- the same
-            handling as the sidebar, and the same reason: a background that
-            switches off there and on here is a cut, and the eye cannot follow
-            a cut. Absolutely positioned inside the scroller, so it scrolls
-            with the tabs rather than floating over them. */}
-        {marker.box && (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute top-2 rounded-md bg-accent-soft"
-            style={{ ...markerStyle(marker.box, marker.animate, "x"), height: "calc(100% - 1rem)" }}
-          />
-        )}
-        {TABS.map((key) => {
-          const active = key === tab;
-          return (
-            <button
-              key={key}
-              type="button"
-              data-tab-active={active ? "yes" : undefined}
-              onClick={() => setParams(key === "basics" ? {} : { section: key })}
-              className={[
-                "relative z-10 flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm",
-                MARKER_COLOUR_CLASS,
-                active ? "font-semibold text-accent" : "text-muted hover:bg-sunken hover:text-ink",
-              ].join(" ")}
-            >
-              {TAB_LABELS[key]}
-              {counts[key] ? (
-                <span className="text-2xs text-faint">{counts[key]}</span>
-              ) : filled(key) ? null : (
-                <span
-                  aria-label="empty"
-                  className="h-1.5 w-1.5 rounded-full border border-line-strong"
-                />
-              )}
-            </button>
-          );
-        })}
-          </nav>
-        }
-      />
-
-      <div className="mx-auto w-full max-w-4xl flex-1 p-6">
-        <SampleChip />
-        {isBlank(profile) && tab === "basics" && <FirstRun />}
+      {renderHeader ? renderHeader(tabs, TABS.filter(filled).length, TABS.length) : tabs}
+      <div className={`mx-auto w-full max-w-4xl flex-1 ${browserMode ? "p-4 sm:p-6" : "p-6"}`}>
+        {sampleChip}
+        {tab === "basics" && firstRun}
         {tab === "basics" && <ContactForm profile={profile} edit={edit} />}
-        {tab === "summary" && <SummaryForm profile={profile} edit={edit} />}
+        {tab === "summary" && <SummaryForm profile={profile} edit={edit} Suggest={Suggest} />}
         {tab !== "basics" && tab !== "summary" && (
-          <EntryList section={tab as ListSection} profile={profile} edit={edit} />
+          <EntryList section={tab} profile={profile} edit={edit} Suggest={Suggest} />
         )}
       </div>
     </>
-  );
-}
-
-/**
- * The first thing a stranger sees, and the three things they can do about it.
- *
- * The middle one matters most. Every screen in this app is only legible with
- * real material in it -- the templates need a long job title to show how they
- * wrap, the writing standard needs bullets that pass and fail it, the posting
- * reader needs skills to match against. Asking someone to type their whole
- * career before any of that is visible is asking them to take the app on
- * trust, so there is a worked example one press away.
- */
-function FirstRun() {
-  const loadSample = useStore((s) => s.loadSample);
-
-  return (
-    <div className="card mb-5 border-l-2 border-l-accent p-5">
-      <h2 className="font-display text-lg">Start here</h2>
-      <p className="mt-1 max-w-prose text-sm text-muted">
-        This profile is the one place everything lives in full. Tailoring later cuts and re-angles
-        this material — it never invents any, so whatever is missing here cannot reach a resume.
-      </p>
-
-      <div className="mt-4 grid gap-3 sm:grid-cols-3">
-        <Start
-          icon={<Download size={16} />}
-          title="Import a resume"
-          body="A LinkedIn export, a PDF, a DOCX, or pasted text. Usually faster than typing, and you correct it afterwards."
-          action={
-            <Link to="/import" className="btn btn-primary w-full justify-center">
-              Import
-            </Link>
-          }
-        />
-        <Start
-          icon={<Sparkles size={16} />}
-          title="Try the sample"
-          body="A worked profile to explore the templates, the tailoring and a real PDF with. Clear it whenever you like."
-          action={
-            <button
-              type="button"
-              className="btn w-full justify-center"
-              onClick={() => void loadSample()}
-            >
-              Load the sample
-            </button>
-          }
-        />
-        <Start
-          icon={<PenLine size={16} />}
-          title="Start clean"
-          body="Fill in your contact details, then add one role under Experience. The rest follows from there."
-          action={
-            <button
-              type="button"
-              className="btn w-full justify-center"
-              onClick={() => {
-                const name = document.getElementById("field-name");
-                name?.scrollIntoView({ block: "center", behavior: "smooth" });
-                (name as HTMLInputElement | null)?.focus();
-              }}
-            >
-              Type it in
-            </button>
-          }
-        />
-      </div>
-    </div>
-  );
-}
-
-function Start({
-  icon,
-  title,
-  body,
-  action,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  body: string;
-  action: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5 rounded-md border border-line p-3">
-      <span className="text-accent">{icon}</span>
-      <h3 className="text-sm font-semibold">{title}</h3>
-      <p className="min-h-0 flex-1 text-xs text-muted">{body}</p>
-      <div className="mt-1">{action}</div>
-    </div>
-  );
-}
-
-/**
- * A quiet reminder that what is on screen is not yours.
- *
- * It survives a reload, because someone who loads the sample, closes the tab
- * and comes back would otherwise find a stranger's CV and no obvious way to
- * get rid of it. Two ways out on purpose: clear it, or dismiss the chip and
- * keep editing -- building on the sample is a reasonable thing to do, and a
- * chip that only offers deletion punishes it.
- */
-function SampleChip() {
-  const { sampleLoaded, clearProfile, dismissSample } = useStore(
-    useShallow((s) => ({
-      sampleLoaded: s.sampleLoaded,
-      clearProfile: s.clearProfile,
-      dismissSample: s.dismissSample,
-    })),
-  );
-  if (!sampleLoaded) return null;
-
-  return (
-    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-line bg-sunken px-3 py-2 text-xs">
-      <Sparkles size={13} className="shrink-0 text-accent" />
-      <span className="min-w-0 flex-1 text-muted">
-        You are looking at the sample profile, not your own.
-      </span>
-      <button type="button" className="btn py-1 text-xs" onClick={() => void clearProfile()}>
-        Clear it
-      </button>
-      <button
-        type="button"
-        className="btn btn-quiet py-1 text-xs"
-        onClick={dismissSample}
-        title="Keep this material and stop showing the reminder"
-      >
-        I am building on it
-      </button>
-    </div>
   );
 }
 
@@ -544,7 +401,7 @@ function Field({
   half?: boolean;
   rich?: boolean;
 }) {
-  const className = half ? "sm:col-span-1" : "sm:col-span-2";
+  const className = half ? "min-w-0 sm:col-span-1" : "min-w-0 sm:col-span-2";
   const inner = (
     <>
       <span className="label">{label}</span>
@@ -559,7 +416,7 @@ function Field({
 }
 
 function TextInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...props} className="field" />;
+  return <input {...props} spellCheck={browserMode ? false : undefined} className="field" />;
 }
 
 /** The schema's own date rule, mirrored so the field can check before saving. */
@@ -706,6 +563,7 @@ function MonthInput({
   return (
     <div>
       <input
+        spellCheck={browserMode ? false : undefined}
         className="field"
         value={draft}
         placeholder={placeholder ?? "06/2025, 2025, or Summer 2025"}
@@ -864,15 +722,12 @@ function CsvInput({
    Contact and summary
    ---------------------------------------------------------------------- */
 
-/** The store's `edit`. The label names the step in the history panel. */
-type Edit = (mutate: (profile: Profile) => void, label?: string) => void;
-
 function ContactForm({ profile, edit }: { profile: Profile; edit: Edit }) {
   const basics = profile.basics;
   return (
     <section className="card p-5">
       <h2 className="mb-4 font-display text-lg">Contact details</h2>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Full name" half rich>
           {/* Named so "Start clean" can put the cursor here: a button that
               says it will start you typing has to actually do that. */}
@@ -924,7 +779,7 @@ function ContactForm({ profile, edit }: { profile: Profile; edit: Edit }) {
             <div key={link.id || index} className="flex gap-2">
               {/* The label is words and takes the marks; the address beside
                   it is an address, and a marked-up href goes nowhere. */}
-              <div className="sm:w-48">
+              <div className="w-1/3 min-w-0 sm:w-48">
                 <RichText
                   singleLine
                   ariaLabel={`Label for link ${index + 1}`}
@@ -934,7 +789,9 @@ function ContactForm({ profile, edit }: { profile: Profile; edit: Edit }) {
                 />
               </div>
               <input
-                className="field flex-1"
+                aria-label={`Address for link ${index + 1}`}
+                spellCheck={browserMode ? false : undefined}
+                className="field min-w-0 flex-1"
                 placeholder="github.com/you"
                 value={link.url}
                 onChange={(e) => edit((d) => void (d.basics.links[index]!.url = e.target.value))}
@@ -970,7 +827,7 @@ function words(text: string): number {
   return text.replace(/<\/?[biu]>/gi, "").trim().split(/\s+/).filter(Boolean).length;
 }
 
-function SummaryForm({ profile, edit }: { profile: Profile; edit: Edit }) {
+function SummaryForm({ profile, edit, Suggest }: ProfileEditorProps) {
   const text = profile.summary.text;
   return (
     <section className="card p-5">
@@ -982,10 +839,12 @@ function SummaryForm({ profile, edit }: { profile: Profile; edit: Edit }) {
             for — named specifically enough that nobody else could have written it.
           </p>
         </div>
-        <AiSuggest
-          kind="summary"
-          onInsert={(text) => edit((d) => void (d.summary.text = text))}
-        />
+        {Suggest && (
+          <Suggest
+            kind="summary"
+            onInsert={(text) => edit((d) => void (d.summary.text = text))}
+          />
+        )}
       </div>
       <RichText
         blockId={profile.summary.id}
@@ -1010,17 +869,14 @@ function EntryList({
   section,
   profile,
   edit,
-}: {
-  section: ListSection;
-  profile: Profile;
-  edit: Edit;
-}) {
+  Suggest,
+}: ProfileEditorProps & { section: ListSection }) {
   const spec = SECTIONS[section];
   const entries = (profile as unknown as Record<string, Record<string, unknown>[]>)[section] ?? [];
   // Every tag already in the profile, so the suggestions are the person's own
   // vocabulary rather than a fixed list -- and so `backend`, `back-end` and
   // `Backend` do not quietly become three job families.
-  const known = tagsInUse(profile as never);
+  const known = browserMode ? [] : tagsInUse(profile);
 
   const mutate = (index: number, key: string, value: unknown, label?: string) =>
     edit(
@@ -1134,7 +990,7 @@ function EntryList({
             </div>
           </div>
 
-          {section === "skills" && (
+          {!browserMode && section === "skills" && (
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className="text-2xs uppercase tracking-wide text-faint">Print this for</span>
               <Tags
@@ -1146,7 +1002,7 @@ function EntryList({
             </div>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {spec.fields.map((field) => {
               const value = entry[field.key];
               if (field.kind === "month") {
@@ -1194,6 +1050,7 @@ function EntryList({
                 return (
                   <Field key={field.key} label={field.label} half={field.half} rich>
                     <RichText
+                      ariaLabel={`${field.label}, ${spec.singular} ${index + 1}`}
                       value={String(value ?? "")}
                       placeholder={field.placeholder}
                       className="min-h-20"
@@ -1239,6 +1096,7 @@ function EntryList({
 
           {spec.bullets && (
             <Bullets
+              Suggest={Suggest}
               bullets={(entry.bullets as { id: string; text: string; tags: string[] }[]) ?? []}
               known={known}
               onChange={(next, why) => mutate(index, "bullets", next, why)}
@@ -1296,6 +1154,7 @@ function entryTitle(section: ListSection, entry: Record<string, unknown>): strin
  * arrows -- because a drag is unreachable from a keyboard.
  */
 function Bullets({
+  Suggest,
   bullets,
   known,
   onChange,
@@ -1309,6 +1168,7 @@ function Bullets({
   entryLabel: string;
   section: string;
   entryId: string;
+  Suggest?: typeof AiSuggest;
 }) {
   const move = (start: number, end: number) => {
     const next = [...bullets];
@@ -1323,13 +1183,15 @@ function Bullets({
         <span className="label">Bullets</span>
         {/* Appends rather than replacing: a drafted line is a new bullet, and
             overwriting whichever one happened to be focused would lose work. */}
-        <AiSuggest
-          kind="bullet"
-          entryLabel={entryLabel}
-          section={section}
-          entryId={entryId}
-          onInsert={(text) => onChange([...bullets, { id: "", text, tags: [] }], "Added a drafted bullet")}
-        />
+        {Suggest && (
+          <Suggest
+            kind="bullet"
+            entryLabel={entryLabel}
+            section={section}
+            entryId={entryId}
+            onInsert={(text) => onChange([...bullets, { id: "", text, tags: [] }], "Added a drafted bullet")}
+          />
+        )}
       </div>
       <div ref={listRef} className="flex flex-col gap-2">
         {bullets.map((bullet, index) => (
@@ -1367,17 +1229,19 @@ function Bullets({
                   onChange(bullets.map((b, i) => (i === index ? { ...b, text: next } : b)))
                 }
               />
-              <Tags
-                tags={bullet.tags ?? []}
-                known={known}
-                label={`bullet ${index + 1}`}
-                onChange={(tags) =>
-                  onChange(
-                    bullets.map((b, i) => (i === index ? { ...b, tags } : b)),
-                    "Tagged a bullet",
-                  )
-                }
-              />
+              {!browserMode && (
+                <Tags
+                  tags={bullet.tags ?? []}
+                  known={known}
+                  label={`bullet ${index + 1}`}
+                  onChange={(tags) =>
+                    onChange(
+                      bullets.map((b, i) => (i === index ? { ...b, tags } : b)),
+                      "Tagged a bullet",
+                    )
+                  }
+                />
+              )}
             </div>
             <div className="mt-1 flex shrink-0 items-center gap-0.5">
               <button

@@ -6,12 +6,18 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:browser": "tsc -b && vite build --mode browser",
+    "build:site": "npm run build:browser && node ../scripts/build_site.mjs",
+    "preview:browser": "vite preview --mode browser --host 127.0.0.1 --port 4173 --strictPort",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^6.0.2",
+    "@fontsource-variable/inter": "^6.0.2",
+    "@fontsource-variable/source-serif-4": "^6.0.3",
     "immer": "^11.1.18",
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",

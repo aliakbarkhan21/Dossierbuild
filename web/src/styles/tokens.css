@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Both Vite entry points use components from src/, outside the static build's root. */
+@source "../";
 
 /*
   The design system. Every colour, space, radius, shadow and type size in the

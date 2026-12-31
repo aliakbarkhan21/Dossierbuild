@@ -2,7 +2,12 @@
 
 [![Checks](https://github.com/aliakbarkhan21/Dossierbuild/actions/workflows/checks.yml/badge.svg)](https://github.com/aliakbarkhan21/Dossierbuild/actions/workflows/checks.yml)
 
-An AI-assisted resume builder that runs on your own machine. You keep one
+**[Build a resume in your browser](https://dossierbuild.lol/app/)** · The
+[browser beta](#browser-edition) includes one local draft, ten templates and
+printing to PDF. No login or upload is needed. Download an editable backup
+before switching browsers or clearing site data.
+
+**Installed edition** · An AI-assisted resume builder that runs on your own machine. You keep one
 complete master profile of everything you have done; each application gets a
 version re-angled at that job, printed to a real PDF, and filed against the
 posting it went to.
@@ -138,6 +143,65 @@ deliberately weak bullets so the check has something real to catch.
 
 ## Running it
 
+### Browser edition
+
+Build and serve the static editor locally from the repository root.
+
+```bash
+cd web
+npm ci
+npm run build:browser
+npm run preview:browser
+```
+
+Open <http://127.0.0.1:4173/>. Start blank, try the fictional example or open
+an editable JSON backup. On a phone, switch between **Edit**, **Design** and
+**Preview**. Larger screens show a live preview alongside the controls.
+
+- In **Design → Templates**, choose from ten single- and two-column designs.
+  The gallery uses fictional data. The preview shows your résumé.
+- Use **Style** to adjust the typeface, text size, colour, layout, spacing,
+  margins, date format and header. **Sections** lets you rename headings,
+  hide sections and move them within their column. **Reset** restores the
+  default Classic design and A4 paper. Undo also works for design changes.
+- Choose A4, A5, B5, US Letter, US Legal or US Executive. **Print / Save as PDF**
+  opens the system print dialog. Match the paper size and turn off browser
+  headers and footers. The preview scrolls continuously. Check the actual
+  page breaks in the dialog as fonts and pagination can vary by device.
+
+The installed edition also provides automatic PDF text checks, job matching,
+AI features and application tracking.
+
+The browser editor saves the profile and design together in IndexedDB.
+Reopen the same address in the same browser profile to continue. Anyone using that profile can see the
+draft. Clearing site data or closing a private session can remove it. Under
+**File**, download an editable backup before changing devices or clearing the
+draft. Backups contain personal details in plain text. Only compatible browser
+edition backups up to 5 MB can be opened here.
+
+The browser build writes `web/dist-browser/` separately from the installed
+app's `web/dist/`. Only static files are required at runtime. The editor uses
+bundled Geist, Inter and Source Serif 4 fonts with system fallbacks, renders locally
+and blocks network connections from scripts.
+It does not call the local API or remote AI services. The initial page load
+still requires the static host. The live address is <https://dossierbuild.lol/app/>. Keep this
+origin stable so visitors can reopen their drafts.
+
+To preview the full Pages artifact from the repository root, run
+
+```bash
+npm --prefix web run build:site
+python scripts/check_browser.py --site
+python -m http.server 4174 --bind 127.0.0.1 --directory web/dist-site
+```
+
+Open <http://127.0.0.1:4174/> and follow **Build a resume**. The Pages
+workflow builds the homepage and editor together, tests the assembled site
+in Chromium and deploys only `web/dist-site/`. If a release fails before
+deployment, the previous site stays online. To restore a previous working
+editor, revert the faulty site changes on main and keep the same origin and
+draft format. A rollback to the original homepage alone removes editor access.
+
 ### With Docker
 
 Nothing else to install: the image carries Python, Chromium and the built
@@ -217,8 +281,17 @@ docker run -p 127.0.0.1:8000:8000 -v "$PWD/data:/data" dossierbuild
 ```bash
 pip install -r requirements-dev.txt
 pytest                            # 414 checks, about a minute (real PDFs)
-cd web && npm test                # 32 checks on the undo stack and the API client
+python scripts/browser_defaults.py --check  # compare the checked-in public fixtures
+python scripts/check_browser.py    # after building the browser edition
+cd web && npm test                # frontend unit tests
 ```
+
+After changing the profile schema, sample, default design or template options, run
+`python scripts/browser_defaults.py` to refresh the browser fixtures. The
+script uses only public design settings, the blank profile and the fictional sample.
+The browser check exercises all ten designs on A4 and US Letter in Chromium.
+With Playwright WebKit installed, `python scripts/check_browser.py --webkit`
+checks the same flows using print media emulation.
 
 Or without pytest — each script runs on the app's own dependencies:
 

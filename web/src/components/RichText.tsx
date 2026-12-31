@@ -37,6 +37,7 @@
 
 import { Bold, Italic, Underline } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { browserMode } from "../lib/mode";
 
 /** What the three buttons do, in the order they are shown. */
 const MARKS = [
@@ -168,8 +169,9 @@ export function RichText({
     if (!el) return;
     const next = read(el, singleLine);
     setBlank(!next);
-    onChange(next);
-  }, [onChange, singleLine]);
+    // Leaving an unchanged field must not turn the example into a personal draft.
+    if (!browserMode || next !== value) onChange(next);
+  }, [onChange, singleLine, value]);
 
   const refreshMarks = useCallback(() => {
     setActive(
@@ -224,7 +226,7 @@ export function RichText({
         aria-multiline={!singleLine}
         aria-label={ariaLabel}
         data-block-id={blockId}
-        spellCheck
+        spellCheck={!browserMode}
         className={[
           "field relative z-10 break-words bg-transparent",
           singleLine
@@ -262,6 +264,8 @@ export function RichText({
             event.currentTarget.blur();
           }
         }}
+        // Dropped HTML can include remote images. Keep it out of the browser draft.
+        onDrop={browserMode ? (event) => event.preventDefault() : undefined}
         onPaste={(event) => {
           event.preventDefault();
           const text = event.clipboardData.getData("text/plain");

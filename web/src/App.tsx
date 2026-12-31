@@ -20,7 +20,7 @@ import { FocusScreen } from "./routes/Focus";
 import { HealthScreen } from "./routes/Health";
 import { LetterScreen } from "./routes/Letter";
 import { ImportScreen } from "./routes/Import";
-import { ProfileScreen } from "./routes/Profile";
+import { ProfileScreen } from "./routes/InstalledProfile";
 import { ResumeScreen } from "./routes/Resume";
 import { SettingsScreen } from "./routes/Settings";
 import { TailorScreen } from "./routes/Tailor";

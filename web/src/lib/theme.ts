@@ -14,7 +14,9 @@
  * a state you can be in the moment you express a preference.
  */
 
-const KEY = "dossier.mode";
+import { browserMode } from "./mode";
+
+const KEY = browserMode ? "appearance" : "dossier.mode";
 
 export type Mode = "light" | "dark";
 
